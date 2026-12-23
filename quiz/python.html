@@ -39,6 +39,24 @@ label,.lab{display:block;margin:10px 0 4px;color:var(--mut)}
 <pre id="out" tabindex="0" aria-label="실행 결과"></pre>
 <div id="figs"></div>
 
+<!-- 시작 코드: 주소 끝에 ?start=이름 을 붙이면 아래 id="start-이름" 의 코드가 미리 들어갑니다. 학생이 소스를 볼 수 있으니 정답은 적지 마세요. -->
+<script type="text/plain" id="start-plot">
+import numpy as np
+import matplotlib.pyplot as plt
+
+x = np.linspace(0, 10, 100)
+y = np.sin(x)
+
+plt.plot(x, y, "b-", label="sin(x)")
+plt.xlabel("x")
+plt.ylabel("y")
+plt.title("Plot test")
+plt.legend()
+plt.show()
+
+print("max y =", round(y.max(), 3))
+</script>
+
 <!-- 브라우저 안에서 Python을 실행하는 부분. 정답은 이 파일에 절대 적지 마세요 (학생이 소스를 볼 수 있음). -->
 <script id="worker" type="text/plain">
 const BASE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
@@ -115,7 +133,9 @@ onmessage = async ({ data }) => {
 </script>
 <script>
 const $ = id => document.getElementById(id), code = $("code"), LIMIT_SEC = 20;
-const key = "mse201-quiz-" + (new URLSearchParams(location.search).get("q") || "0");
+const params = new URLSearchParams(location.search), startName = params.get("start") || "";
+const key = "mse201-quiz-" + (params.get("q") || "0") + (startName && "-" + startName);
+const starter = startName && $("start-" + startName) ? $("start-" + startName).textContent.trim() + "\n" : "";
 const url = URL.createObjectURL(new Blob([$("worker").textContent], { type: "text/javascript" }));
 let w, timer, busy = false;
 const say = s => $("status").textContent = s;
@@ -176,7 +196,8 @@ code.addEventListener("keydown", e => {
 addEventListener("keydown", e => { if (e.key === "F5" || (e.key === "Enter" && e.ctrlKey)) { e.preventDefault(); start(); } });
 $("run").onclick = start;
 $("stop").onclick = () => halt("정지했습니다.");
-try { code.value = sessionStorage.getItem(key) || ""; } catch {}
+code.value = starter;
+try { code.value = sessionStorage.getItem(key) || starter; } catch {}
 sync(); boot();
 </script>
 </body>
