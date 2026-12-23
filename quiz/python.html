@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Python 실행창</title>
+<style>
+:root{--ink:#1d2430;--mut:#5b6675;--line:#cfd6df;--bg:#f5f7f9;--go:#0b6b4f;--err:#b3261e;--mono:Consolas,"D2Coding",Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;padding:10px;font:14px/1.5 "Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:var(--ink);background:#fff}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+button{font:inherit;padding:6px 14px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);cursor:pointer}
+#run{background:var(--go);border-color:var(--go);color:#fff;font-weight:700}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,textarea:focus-visible{outline:2px solid #2f6fde;outline-offset:1px}
+#status{color:var(--mut);margin-left:auto}
+.ed{display:flex;border:1px solid var(--line);border-radius:5px;height:250px;overflow:hidden;resize:vertical}
+#nums{padding:8px 8px;background:var(--bg);color:var(--mut);text-align:right;overflow:hidden;min-width:40px;white-space:pre;user-select:none}
+#nums,#code,#out,#stdin{font:15px/1.5 var(--mono)}
+#code{flex:1;min-width:0;border:0;outline:0;padding:8px;resize:none;white-space:pre;overflow:auto;tab-size:4;color:var(--ink);background:#fff}
+label,.lab{display:block;margin:10px 0 4px;color:var(--mut)}
+#stdin{width:100%;height:56px;padding:6px 8px;border:1px solid var(--line);border-radius:5px;resize:vertical}
+#out{margin:0;min-height:90px;max-height:320px;overflow:auto;padding:8px;background:var(--bg);border:1px solid var(--line);border-radius:5px;white-space:pre-wrap;overflow-wrap:anywhere}
+#out .e{color:var(--err)}
+#figs img{max-width:100%;display:block;margin-top:8px;border:1px solid var(--line)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="run" disabled>▶ 실행 (F5)</button>
+  <button id="stop" disabled>■ 정지</button>
+  <span id="status" role="status">Python 준비 중…</span>
+</div>
+<div class="ed"><div id="nums" aria-hidden="true">1</div><textarea id="code" aria-label="Python 코드" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea></div>
+<div id="inbox" hidden><label for="stdin">input()에 넣을 값 (한 줄에 하나씩, 실행하기 전에 입력)</label><textarea id="stdin" spellcheck="false"></textarea></div>
+<div class="lab">실행 결과</div>
+<pre id="out" tabindex="0" aria-label="실행 결과"></pre>
+<div id="figs"></div>
+
+<!-- 브라우저 안에서 Python을 실행하는 부분. 정답은 이 파일에 절대 적지 마세요 (학생이 소스를 볼 수 있음). -->
+<script id="worker" type="text/plain">
+const BASE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
+const SETUP = `
+import sys, io, builtins, traceback, linecache
+class _Out(io.TextIOBase):
+    LIMIT = 100000
+    def __init__(self, send): self.send, self.buf, self.n = send, [], 0
+    def writable(self): return True
+    def write(self, s):
+        self.n += len(s)
+        if self.n > self.LIMIT:
+            self.n = -10**12
+            raise RuntimeError("출력이 너무 많아 중단했습니다. 무한 루프인지 확인하세요.")
+        self.buf.append(s)
+        if len(self.buf) > 200: self.flush()
+        return len(s)
+    def flush(self):
+        if self.buf: self.send("".join(self.buf)); self.buf = []
+
+def _run(src, stdin, send, fig):
+    out = _Out(send)
+    lines = iter(stdin.split("\\n") if stdin else [])
+    def _input(prompt=""):
+        out.write(str(prompt))
+        try: v = next(lines)
+        except StopIteration:
+            raise EOFError("입력값이 부족합니다. 'input()에 넣을 값' 칸에 한 줄에 하나씩 적어 주세요.") from None
+        out.write(v + "\\n")
+        return v
+    old = sys.stdout, sys.stderr, builtins.input
+    sys.stdout = sys.stderr = out
+    builtins.input = _input
+    linecache.cache["main.py"] = (len(src), None, [l + "\\n" for l in src.split("\\n")], "main.py")
+    err = ""
+    try:
+        exec(compile(src, "main.py", "exec"), {"__name__": "__main__", "__builtins__": builtins})
+    except SystemExit: pass
+    except BaseException as e:
+        tb = e.__traceback__
+        while tb and tb.tb_frame.f_code.co_filename != "main.py": tb = tb.tb_next
+        err = "".join(traceback.format_exception(type(e), e, tb))
+    finally:
+        sys.stdout, sys.stderr, builtins.input = old
+        out.flush()
+    if "matplotlib.pyplot" in sys.modules:
+        import base64
+        plt = sys.modules["matplotlib.pyplot"]
+        for k in plt.get_fignums():
+            b = io.BytesIO(); plt.figure(k).savefig(b, format="png", dpi=100, bbox_inches="tight")
+            fig(base64.b64encode(b.getvalue()).decode())
+        plt.close("all")
+    return err
+_run
+`;
+let py, run;
+const ready = (async () => {
+  const m = await import(BASE + "pyodide.mjs");
+  py = await m.loadPyodide({ indexURL: BASE, env: { MPLBACKEND: "AGG", HOME: "/home/pyodide" } });
+  run = py.runPython(SETUP);
+  py.runPython("import warnings; warnings.filterwarnings('ignore', message='.*non-interactive.*')");
+  postMessage({ t: "ready" });
+})().catch(e => postMessage({ t: "fail", m: String(e) }));
+onmessage = async ({ data }) => {
+  await ready;
+  try {
+    postMessage({ t: "loading" });
+    try { await py.loadPackagesFromImports(data.code); } catch (e) { if (!/SyntaxError|IndentationError|TabError/.test(String(e))) throw e; }
+    postMessage({ t: "start" });
+    const err = run(data.code, data.stdin, s => postMessage({ t: "out", s }), s => postMessage({ t: "fig", s }));
+    postMessage({ t: "done", err });
+  } catch (e) { postMessage({ t: "done", err: "실행 환경 오류: " + e }); }
+};
+</script>
+<script>
+const $ = id => document.getElementById(id), code = $("code"), LIMIT_SEC = 20;
+const key = "mse201-quiz-" + (new URLSearchParams(location.search).get("q") || "0");
+const url = URL.createObjectURL(new Blob([$("worker").textContent], { type: "text/javascript" }));
+let w, timer, busy = false;
+const say = s => $("status").textContent = s;
+function print(s, err) { const e = document.createElement("span"); if (err) e.className = "e"; e.textContent = s; $("out").append(e); $("out").scrollTop = 1e9; }
+function idle(s) { clearTimeout(timer); busy = false; $("run").disabled = false; $("stop").disabled = true; say(s); }
+function boot() {
+  $("run").disabled = $("stop").disabled = true; busy = true; say("Python 준비 중… (몇 초 걸립니다)");
+  w = new Worker(url, { type: "module" });
+  w.onerror = e => fail(e.message);
+  w.onmessage = ({ data: d }) => {
+    if (d.t === "ready") idle("준비 완료");
+    else if (d.t === "fail") fail(d.m);
+    else if (d.t === "loading") say("라이브러리 확인 중…");
+    else if (d.t === "start") { say("실행 중…"); timer = setTimeout(() => halt(LIMIT_SEC + "초가 지나 자동으로 정지했습니다. 무한 루프인지 확인하세요."), LIMIT_SEC * 1000); }
+    else if (d.t === "out") print(d.s);
+    else if (d.t === "fig") { const i = new Image(); i.alt = "그래프 출력"; i.src = "data:image/png;base64," + d.s; $("figs").append(i); }
+    else if (d.t === "done") { if (d.err) print(d.err, true); idle(d.err ? "오류 발생" : "실행 완료"); }
+  };
+}
+function fail(m) { clearTimeout(timer); say("Python을 불러오지 못했습니다"); print("Python을 불러오지 못했습니다. 새로고침해도 같으면 감독자에게 알려 주세요.\n" + (m || ""), true); }
+function halt(msg) { clearTimeout(timer); w.terminate(); print("\n" + msg + "\n", true); boot(); }
+function start() {
+  if (busy) return;
+  busy = true; $("run").disabled = true; $("stop").disabled = false;
+  $("out").textContent = ""; $("figs").textContent = "";
+  w.postMessage({ code: code.value.replace(/\u00a0/g, " "), stdin: $("stdin").value.replace(/\n+$/, "") });
+}
+function sync() {
+  $("nums").textContent = code.value.split("\n").map((_, i) => i + 1).join("\n");
+  $("nums").scrollTop = code.scrollTop;
+  $("inbox").hidden = !/\binput\s*\(/.test(code.value);
+  try { sessionStorage.setItem(key, code.value); } catch {}
+}
+function put(s) { if (!document.execCommand("insertText", false, s)) { code.setRangeText(s, code.selectionStart, code.selectionEnd, "end"); sync(); } }
+code.addEventListener("input", sync);
+code.addEventListener("scroll", () => $("nums").scrollTop = code.scrollTop);
+code.addEventListener("keydown", e => {
+  if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  const v = code.value, a = code.selectionStart, b = code.selectionEnd, ls = v.lastIndexOf("\n", a - 1) + 1;
+  if (e.key === "Tab") {
+    e.preventDefault();
+    if (a === b && !e.shiftKey) return put(" ".repeat(4 - (a - ls) % 4));
+    const end = b > a && v[b - 1] === "\n" ? b - 1 : b;
+    let le = v.indexOf("\n", end); if (le < 0) le = v.length;
+    const old = v.slice(ls, le), neu = old.split("\n").map(l => e.shiftKey ? l.replace(/^ {1,4}/, "") : l && "    " + l).join("\n");
+    if (neu === old) return;
+    code.setSelectionRange(ls, le); put(neu);
+    if (a === b) { const p = Math.max(ls, a + neu.length - old.length); code.setSelectionRange(p, p); } else code.setSelectionRange(ls, ls + neu.length);
+  } else if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    const cur = v.slice(ls, a);
+    put("\n" + cur.match(/^ */)[0] + (/:\s*(#.*)?$/.test(cur) ? "    " : ""));
+  } else if (e.key === "Backspace" && a === b && a > ls && /^ +$/.test(v.slice(ls, a))) {
+    e.preventDefault(); code.setSelectionRange(a - ((a - ls - 1) % 4 + 1), a); if (!document.execCommand("delete")) put("");
+  }
+});
+// F5를 눌러도 시험 화면이 새로고침되지 않도록 막고 실행으로 사용 (커서가 이 창 안에 있을 때만)
+addEventListener("keydown", e => { if (e.key === "F5" || (e.key === "Enter" && e.ctrlKey)) { e.preventDefault(); start(); } });
+$("run").onclick = start;
+$("stop").onclick = () => halt("정지했습니다.");
+try { code.value = sessionStorage.getItem(key) || ""; } catch {}
+sync(); boot();
+</script>
+</body>
+</html>
